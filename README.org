@@ -1,0 +1,128 @@
+#+TITLE: eca-diff-review
+
+Review [[https://github.com/editor-code-assistant/eca-emacs][ECA]] agent edits as *whole files*, not bare hunks, using
+[[https://github.com/Wilfred/difftastic][difftastic]] for the diff.
+
+#+CAPTION: Left: the review, showing only the changed functions of the new file, with ~+~ margin markers and the original text of the block at point in a popup. Right: the ECA chat that proposed the edit.
+[[./screenshot.png]]
+
+ECA's built-in "view diff" (ediff/smerge) shows only the changed hunks. This
+package replaces it with a review buffer that shows the real file, in another
+window, in its real major mode with its real syntax highlighting:
+
+- The *whole file*, before /or/ after the change (switchable live), or just the
+  *functions that contain changes* (the default).
+- Changed lines are flagged with ~+~ / ~-~ in the margin. The code itself is not
+  recoloured, so syntax highlighting is untouched.
+- Words that actually changed inside a line are underlined (or given a
+  background, or nothing; your choice).
+- A *popup* (posframe) attached below a change shows the /other/ version of that
+  change: the original when you are looking at the new file, and the proposed
+  text when you are looking at the old one.
+
+It works both *before* you approve a tool call (the file on disk is still the
+old one) and *after* (it is already the new one). The package works out which.
+
+* Requirements
+
+- Emacs 29.1 or newer (developed and tested on 30.2, pgtk).
+- [[https://github.com/editor-code-assistant/eca-emacs][ECA for Emacs]].
+- [[https://github.com/Wilfred/difftastic][difftastic]] (~difft~ on your ~PATH~). Developed against 0.72. See /Caveats/.
+- [[https://github.com/tumashu/posframe][posframe]] for the popup. This needs a graphical Emacs; in a terminal you
+  still get the highlighting and markers, just no popup.
+- [[https://github.com/emacs-evil/evil][evil]] is optional. If it is loaded, the review buffer's keys work in
+  normal/motion state.
+
+* Installation
+
+Put =eca-diff-review.el= on your ~load-path~ and load it once ECA's chat code is
+loaded. Loading the file installs the advice, so there is nothing else to
+enable.
+
+#+begin_src elisp
+(with-eval-after-load 'eca-chat
+  (require 'eca-diff-review))
+#+end_src
+
+With straight.el / Doom:
+
+#+begin_src elisp
+;; packages.el
+(package! eca-diff-review
+  :recipe (:host github :repo "bradmont/eca-diff-review"))
+
+;; config.el
+(with-eval-after-load 'eca-chat
+  (require 'eca-diff-review))
+#+end_src
+
+If anything goes wrong (for example ~difft~ is missing, or the diff no longer
+matches the file), the package falls back to ECA's stock ediff/smerge viewer and
+says so in the echo area.
+
+* Usage
+
+Click *view diff* on an ECA file-change tool call. The review opens in another
+window.
+
+| Key         | Action                                                         |
+|-------------+----------------------------------------------------------------|
+| ~n~ / ~p~   | Next / previous change                                         |
+| ~t~         | Toggle between the old and new version (point and scroll kept) |
+| ~f~         | Toggle between changed functions only and the whole file       |
+| click / ~s~ | Show the popup for the change at point                         |
+| ~P~         | Turn the popup on / off                                        |
+| ~q~         | Quit, restoring the window and returning to the chat           |
+
+The popup is shown on a click, on ~n~ / ~p~ / ~t~, or with ~s~. It is deliberately
+*not* re-placed on every command: doing that made trackpad scrolling jittery.
+When you scroll, or move out of the change, it is hidden.
+
+* Options
+
+All are available through ~M-x customize-group RET eca-diff-review~.
+
+| Option                                | Default     | Meaning                                              |
+|---------------------------------------+-------------+------------------------------------------------------|
+| ~eca-diff-review-enabled~             | ~t~         | Use this instead of the stock viewers                |
+| ~eca-diff-review-initial-view~        | ~:new~      | ~:new~ (after) or ~:old~ (before)                    |
+| ~eca-diff-review-functions-only~      | ~t~         | Collapse everything but the changed functions        |
+| ~eca-diff-review-context-lines~       | ~3~         | Context around changes that are not in a function    |
+| ~eca-diff-review-function-max-lines~  | ~200~       | Longer functions are treated as plain changes        |
+| ~eca-diff-review-token-style~         | ~underline~ | ~underline~, ~background~, or ~nil~ for markers only |
+| ~eca-diff-review-popup~               | ~t~         | Show the popup at all                                |
+| ~eca-diff-review-popup-align~         | ~right~     | ~right~ or ~left~ edge of the window                 |
+| ~eca-diff-review-popup-max-lines~     | ~30~        | Truncate long popups                                 |
+| ~eca-diff-review-difft-program~       | ~"difft"~   | The difftastic executable                            |
+
+Faces: ~eca-diff-review-added-marker~, ~eca-diff-review-removed-marker~,
+~eca-diff-review-added-underline~, ~eca-diff-review-removed-underline~,
+~eca-diff-review-added-token-bg~, ~eca-diff-review-removed-token-bg~. None of
+them set a foreground on the code.
+
+* How it works
+
+1. ECA's unified diff is applied to the file on disk to rebuild the full old and
+   new text. Whether the disk copy is pre- or post-change is detected
+   automatically; hunks that no longer match are skipped, with a message.
+2. ~difft --display json~ is run on the two texts.
+3. difftastic treats a string or comment as a single atom, so one changed
+   character in a docstring marks the whole docstring as changed. The package
+   refines each changed region with a word-level diff so only the words that
+   differ are emphasised, and drops lines that are identical on both sides.
+4. Each chunk of changes is split into contiguous blocks, so every block gets
+   its own popup and its own ~n~ / ~p~ stop.
+5. Two read-only buffers (old and new) are created in the file's major mode
+   (mode hooks are skipped, so no LSP, flycheck and so on in these throwaway
+   snapshots), fontified, and decorated with overlays.
+
+* Caveats
+
+- difftastic's JSON output is *unstable* (it needs ~DFT_UNSTABLE=yes~, which this
+  package sets). A future difftastic release could change the format and break
+  parsing. When parsing fails you get the stock viewer.
+- Development and testing so far: Emacs 30.2, difftastic 0.72, one author's
+  setup. Expect rough edges.
+- ECA's accept/reject commands act on the first pending tool call, not on the
+  one you are viewing, so there is deliberately no approve/reject key in the
+  review buffer.
